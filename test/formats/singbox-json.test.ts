@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import "../../src/codecs"; // ensure registrations loaded
 import type { Proxy } from "../../src/model/proxy";
+import { HttpError } from "../../src/lib/errors";
 import { parseSingboxJson, emitSingboxJson } from "../../src/formats/singbox-json";
 
 const TWO_OUTBOUND_SINGBOX_JSON = JSON.stringify({
@@ -138,10 +139,11 @@ describe("emitSingboxJson", () => {
     expect(selector?.outbounds).toEqual(["HK-SS", "direct"]);
   });
 
-  it("accepts a templateName argument without failing", () => {
-    const doc = JSON.parse(emitSingboxJson(PROXIES, "singbox-minimal")) as SingboxDoc;
+  it("accepts the minimal template name and rejects unknown template names with HttpError(400)", () => {
+    const doc = JSON.parse(emitSingboxJson(PROXIES, "minimal")) as SingboxDoc;
     expect(doc.outbounds.filter((o) => o.type === "shadowsocks" || o.type === "vmess")).toHaveLength(2);
     expect(doc.route.final).toBe("proxy");
+    expect(() => emitSingboxJson(PROXIES, "singbox-minimal")).toThrow(HttpError);
   });
 
   it("works for an empty proxy list", () => {

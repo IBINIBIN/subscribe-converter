@@ -1,6 +1,7 @@
 import yaml from "js-yaml";
 import type { Proxy, ProtocolId } from "../model/proxy";
 import { getCodec } from "../codecs";
+import { getClashSkeleton } from "./skeleton";
 
 /** Clash `type` → internal protocol id. Only the v1 protocols are mapped. */
 const CLASH_TYPE_TO_PROTOCOL: Record<string, ProtocolId> = {
@@ -50,25 +51,6 @@ export function parseClashYaml(body: string): Proxy[] {
 }
 
 /**
- * Minimal hardcoded clash skeleton. Replaced by `src/formats/skeleton.ts` templates
- * in Task 12 — keep this as the single seam for that swap.
- */
-function minimalClashSkeleton(proxies: Record<string, unknown>[], _templateName?: string) {
-  const names = proxies.map((p) => p.name).filter((n): n is string => typeof n === "string");
-  return {
-    proxies,
-    "proxy-groups": [
-      {
-        name: "PROXY",
-        type: "select",
-        proxies: [...names, "DIRECT", "REJECT"],
-      },
-    ],
-    rules: ["MATCH,PROXY"],
-  };
-}
-
-/**
  * Emit a Clash/Mihomo YAML config from domain proxies: each proxy is serialized
  * by its protocol codec's `emitClash`, wrapped in the hardcoded skeleton, and
  * dumped with full line width and no anchors/aliases.
@@ -79,6 +61,8 @@ export function emitClashYaml(proxies: Proxy[], templateName?: string): string {
     const record = getCodec(p.protocol)?.emitClash(p) ?? null;
     if (record) emitted.push(record);
   }
-  const doc = minimalClashSkeleton(emitted, templateName);
+  const names = emitted.map((p) => p.name).filter((n): n is string => typeof n === "string");
+  const skeleton = getClashSkeleton(names, templateName);
+  const doc = { proxies: emitted, ...skeleton };
   return yaml.dump(doc, { lineWidth: -1, noRefs: true });
 }

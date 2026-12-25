@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import yaml from "js-yaml";
 import "../../src/codecs"; // ensure registrations loaded
 import type { Proxy } from "../../src/model/proxy";
+import { HttpError } from "../../src/lib/errors";
 import { parseClashYaml, emitClashYaml } from "../../src/formats/clash-yaml";
 
 const TWO_PROXY_CLASH_YAML = `proxies:
@@ -150,11 +151,12 @@ describe("emitClashYaml", () => {
     expect(doc.proxies[0]?.name).toBe("HK-SS");
   });
 
-  it("accepts a templateName argument without failing", () => {
-    const out = emitClashYaml(PROXIES, "clash-minimal");
+  it("accepts the minimal template name and rejects unknown template names with HttpError(400)", () => {
+    const out = emitClashYaml(PROXIES, "minimal");
     const doc = yaml.load(out) as { proxies: unknown[]; rules: unknown };
     expect(doc.proxies).toHaveLength(2);
     expect(doc.rules).toEqual(["MATCH,PROXY"]);
+    expect(() => emitClashYaml(PROXIES, "clash-minimal")).toThrow(HttpError);
   });
 
   it("works for an empty proxy list", () => {
