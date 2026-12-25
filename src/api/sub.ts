@@ -27,6 +27,18 @@ function defaultCache(): Cache | null {
   }
 }
 
+/** True when the emitted config contains no proxies (only the skeleton). */
+function hasNoProxies(body: string, target: "clash" | "singbox"): boolean {
+  if (target === "clash") return /^proxies: \[\]\s*$/m.test(body);
+  try {
+    const doc = JSON.parse(body) as { outbounds?: unknown[] };
+    // Skeleton always emits exactly [selector 'proxy', direct].
+    return Array.isArray(doc.outbounds) && doc.outbounds.length <= 2;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Handle `GET /sub`: resolve target (query + UA), collect sources, convert, and
  * build the response with `Content-Type` and `X-Convert-Warnings`.
@@ -55,6 +67,11 @@ export async function handleSub(url: URL, userAgent: string | null): Promise<Res
 
   const warnings = new Warnings();
   const { body, contentType } = await convert({ sources, target, template }, warnings);
+  // A healthy source that yields zero proxies is not counted as a failure by the
+  // pipeline; surface it here rather than returning an empty config silently.
+  if (warnings.count() === 0 && hasNoProxies(body, target)) {
+    warnings.add("empty-profile", "no proxies were produced from the sources");
+  }
 
   const headers = new Headers();
   headers.set("Content-Type", contentType);

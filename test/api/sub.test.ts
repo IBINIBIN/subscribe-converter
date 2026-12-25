@@ -146,4 +146,13 @@ describe("GET /sub", () => {
     const doc = JSON.parse(await res.text()) as { outbounds: Array<{ tag?: string; type: string }> };
     expect(doc.outbounds.some((o) => o.tag === "HK")).toBe(true);
   });
+
+  it("adds an empty-profile warning when a healthy url source yields zero proxies", async () => {
+    stubFetchWith({
+      "https://empty.example.com/sub": () => new Response("garbage not a subscription", { status: 200 }),
+    });
+    const res = await app.request("http://x/sub?target=clash&url=https://empty.example.com/sub");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Convert-Warnings")).toContain("empty-profile=1");
+  });
 });
