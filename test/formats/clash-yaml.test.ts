@@ -1,0 +1,173 @@
+import { describe, it, expect } from "vitest";
+import yaml from "js-yaml";
+import "../../src/codecs"; // ensure registrations loaded
+import type { Proxy } from "../../src/model/proxy";
+import { parseClashYaml, emitClashYaml } from "../../src/formats/clash-yaml";
+
+const TWO_PROXY_CLASH_YAML = `proxies:
+  - name: HK-SS
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+    cipher: aes-256-gcm
+    password: pw
+  - name: US-VMess
+    type: vmess
+    server: 5.6.7.8
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+    alterId: 0
+    cipher: auto
+    tls: true
+    network: ws
+    ws-opts:
+      path: /ws
+      headers:
+        Host: example.com
+
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies:
+      - HK-SS
+      - US-VMess
+
+rules:
+  - MATCH,PROXY
+`;
+
+const PROXIES: Proxy[] = [
+  {
+    protocol: "ss",
+    name: "HK-SS",
+    server: "1.2.3.4",
+    port: 8388,
+    method: "aes-256-gcm",
+    password: "pw",
+  },
+  {
+    protocol: "vmess",
+    name: "US-VMess",
+    server: "5.6.7.8",
+    port: 443,
+    uuid: "11111111-1111-1111-1111-111111111111",
+    alterId: 0,
+    cipher: "auto",
+    tls: { sni: "example.com" },
+    transport: { type: "ws", path: "/ws", host: "example.com" },
+  },
+];
+
+describe("parseClashYaml", () => {
+  it("parses a 2-proxy clash yaml (ss + vmess) into Proxy[]", () => {
+    const out = parseClashYaml(TWO_PROXY_CLASH_YAML);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatchObject({
+      protocol: "ss",
+      name: "HK-SS",
+      server: "1.2.3.4",
+      port: 8388,
+      method: "aes-256-gcm",
+      password: "pw",
+    });
+    expect(out[1]).toMatchObject({
+      protocol: "vmess",
+      name: "US-VMess",
+      server: "5.6.7.8",
+      port: 443,
+      uuid: "11111111-1111-1111-1111-111111111111",
+    });
+  });
+
+  it("skips entries with unknown types and null results from codecs", () => {
+    const body = `proxies:
+  - name: HK-SS
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+    cipher: aes-256-gcm
+    password: pw
+  - name: WIREGUARD
+    type: wireguard
+    server: 9.9.9.9
+    port: 51820
+  - name: BROKEN-SS
+    type: ss
+    server: 9.9.9.9
+    port: 8388
+  - name: VM
+    type: vmess
+    server: 5.6.7.8
+    port: 443
+    uuid: 11111111-1111-1111-1111-111111111111
+`;
+    const out = parseClashYaml(body);
+    expect(out.map((p) => p.name)).toEqual(["HK-SS", "VM"]);
+  });
+
+  it("returns [] without throwing on garbage, non-object roots, and missing proxies", () => {
+    expect(() => parseClashYaml("!!!not: [valid: yaml")).not.toThrow();
+    expect(parseClashYaml("!!!not: [valid: yaml")).toEqual([]);
+    expect(parseClashYaml("")).toEqual([]);
+    expect(parseClashYaml("proxies: 5")).toEqual([]);
+    expect(parseClashYaml("- 1\n- 2\n")).toEqual([]);
+    expect(parseClashYaml("just some text")).toEqual([]);
+  });
+});
+
+describe("emitClashYaml", () => {
+  it("emits proxies plus a PROXY group with all names and rules", () => {
+    const out = emitClashYaml(PROXIES);
+    expect(typeof out).toBe("string");
+    const doc = yaml.load(out) as Record<string, unknown>;
+    expect(Array.isArray(doc.proxies)).toBe(true);
+    expect((doc.proxies as unknown[]).length).toBe(2);
+    const groups = doc["proxy-groups"] as Array<{ name: string; type: string; proxies: string[] }>;
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.name).toBe("PROXY");
+    expect(groups[0]?.type).toBe("select");
+    expect(groups[0]?.proxies).toEqual(["HK-SS", "US-VMess", "DIRECT", "REJECT"]);
+    expect(doc.rules).toEqual(["MATCH,PROXY"]);
+  });
+
+  it("uses clash type names in emitted proxies", () => {
+    const doc = yaml.load(emitClashYaml(PROXIES)) as { proxies: Array<Record<string, unknown>> };
+    expect(doc.proxies[0]?.type).toBe("ss");
+    expect(doc.proxies[1]?.type).toBe("vmess");
+  });
+
+  it("round-trips: emit then re-parse yields the same count and node data", () => {
+    const emitted = emitClashYaml(PROXIES);
+    const reparsed = parseClashYaml(emitted);
+    expect(reparsed).toHaveLength(PROXIES.length);
+    expect(reparsed).toEqual(PROXIES);
+  });
+
+  it("drops proxies whose codec returns null from emitClash", () => {
+    const out = emitClashYaml([PROXIES[0] as Proxy, { protocol: "bogus" } as unknown as Proxy]);
+    const doc = yaml.load(out) as { proxies: Array<Record<string, unknown>> };
+    expect(doc.proxies).toHaveLength(1);
+    expect(doc.proxies[0]?.name).toBe("HK-SS");
+  });
+
+  it("accepts a templateName argument without failing", () => {
+    const out = emitClashYaml(PROXIES, "clash-minimal");
+    const doc = yaml.load(out) as { proxies: unknown[]; rules: unknown };
+    expect(doc.proxies).toHaveLength(2);
+    expect(doc.rules).toEqual(["MATCH,PROXY"]);
+  });
+
+  it("works for an empty proxy list", () => {
+    const doc = yaml.load(emitClashYaml([])) as {
+      proxies: unknown[];
+      "proxy-groups": Array<{ proxies: string[] }>;
+    };
+    expect(doc.proxies).toEqual([]);
+    expect(doc["proxy-groups"][0]?.proxies).toEqual(["DIRECT", "REJECT"]);
+    expect(parseClashYaml(emitClashYaml([]))).toEqual([]);
+  });
+
+  it("does not emit YAML anchors/aliases for duplicate objects", () => {
+    expect(emitClashYaml(PROXIES)).not.toMatch(/&\w|\*\w/);
+  });
+});
