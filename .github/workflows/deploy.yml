@@ -1,0 +1,79 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional Worker version tag (defaults to commit SHA)"
+        required: false
+      message:
+        description: "Optional Worker version message"
+        required: false
+
+# Only one deploy at a time; queue the newest and cancel in-progress runs.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Test + typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 8
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  deploy:
+    name: Deploy to Cloudflare Workers
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 8
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # Untrusted inputs (commit message / manual inputs) are passed via env,
+      # never interpolated into run/command strings. A tag/message is only
+      # used as metadata on the Worker version, never executed.
+      - name: Resolve version metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          INPUT_MESSAGE: ${{ github.event.inputs.message }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          tag="${INPUT_TAG:-$COMMIT_SHA}"
+          msg="${INPUT_MESSAGE:-$COMMIT_MESSAGE}"
+          [ -n "$msg" ] || msg="$COMMIT_SHA"
+          # Single-line, bounded, filesystem-safe: collapse whitespace/newlines.
+          msg=$(printf '%s' "$msg" | tr '\r\n\t' '   ' | cut -c1-200)
+          {
+            echo "tag=$tag"
+            echo "message=$msg"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Deploy
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy --tag "${{ steps.meta.outputs.tag }}" --message "${{ steps.meta.outputs.message }}"
