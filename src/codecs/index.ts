@@ -25,3 +25,12 @@ registerCodec(vmessCodec);
 
 import { vlessCodec } from "./vless";
 registerCodec(vlessCodec);
+
+import { trojanCodec } from "./trojan";
+registerCodec(trojanCodec);
+
+import { hysteria2Codec } from "./hysteria2";
+registerCodec(hysteria2Codec);
+
+import { tuicCodec } from "./tuic";
+registerCodec(tuicCodec);
