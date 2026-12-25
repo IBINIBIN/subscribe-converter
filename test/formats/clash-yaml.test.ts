@@ -3,6 +3,7 @@ import yaml from "js-yaml";
 import "../../src/codecs"; // ensure registrations loaded
 import type { Proxy } from "../../src/model/proxy";
 import { HttpError } from "../../src/lib/errors";
+import { Warnings } from "../../src/lib/warn";
 import { parseClashYaml, emitClashYaml } from "../../src/formats/clash-yaml";
 
 const TWO_PROXY_CLASH_YAML = `proxies:
@@ -104,6 +105,56 @@ describe("parseClashYaml", () => {
 `;
     const out = parseClashYaml(body);
     expect(out.map((p) => p.name)).toEqual(["HK-SS", "VM"]);
+  });
+
+  it("records an unsupported-node warning for an unsupported type (wireguard) alongside a supported node", () => {
+    const body = `proxies:
+  - name: HK-SS
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+    cipher: aes-256-gcm
+    password: pw
+  - name: WG
+    type: wireguard
+    server: 9.9.9.9
+    port: 51820
+`;
+    const w = new Warnings();
+    const out = parseClashYaml(body, w);
+    expect(out.map((p) => p.name)).toEqual(["HK-SS"]);
+    expect(w.headerValue()).toBe("unsupported-node=1");
+    expect(w.list[0]).toMatchObject({ code: "unsupported-node" });
+    expect(w.list[0]?.message).toContain("wireguard");
+  });
+
+  it("records an unsupported-node warning when a known type fails to parse (codec returns null)", () => {
+    const body = `proxies:
+  - name: BROKEN-SS
+    type: ss
+    server: 9.9.9.9
+    port: 8388
+  - name: HK-SS
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+    cipher: aes-256-gcm
+    password: pw
+`;
+    const w = new Warnings();
+    const out = parseClashYaml(body, w);
+    expect(out.map((p) => p.name)).toEqual(["HK-SS"]);
+    expect(w.list.filter((x) => x.code === "unsupported-node")).toHaveLength(1);
+  });
+
+  it("does not record warnings for a fully supported yaml", () => {
+    const w = new Warnings();
+    parseClashYaml(TWO_PROXY_CLASH_YAML, w);
+    expect(w.count()).toBe(0);
+  });
+
+  it("still accepts parseClashYaml(body) without a warnings argument", () => {
+    expect(parseClashYaml(TWO_PROXY_CLASH_YAML)).toHaveLength(2);
   });
 
   it("returns [] without throwing on garbage, non-object roots, and missing proxies", () => {

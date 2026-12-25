@@ -142,6 +142,42 @@ describe("buildProfile", () => {
     expect(out[0]).toMatchObject({ protocol: "trojan", name: "HK-CLASH", server: "4.4.4.4" });
   });
 
+  it("surfaces an unsupported-node warning through buildProfile when a clash-yaml source has an unsupported node", async () => {
+    const clash = `proxies:
+  - name: HK-SS
+    type: ss
+    server: 1.2.3.4
+    port: 8388
+    cipher: aes-256-gcm
+    password: pw
+  - name: WG
+    type: wireguard
+    server: 9.9.9.9
+    port: 51820
+`;
+    stubFetchWith({ "https://clash2.example.com/sub": () => new Response(clash, { status: 200 }) });
+    const w = new Warnings();
+    const out = await buildProfile([{ kind: "url", value: "https://clash2.example.com/sub" }], w);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ protocol: "ss", name: "HK-SS" });
+    expect(w.list.filter((x) => x.code === "unsupported-node")).toHaveLength(1);
+  });
+
+  it("surfaces an unsupported-node warning through buildProfile when a singbox-json source has an unsupported node", async () => {
+    const singbox = JSON.stringify({
+      outbounds: [
+        { type: "trojan", tag: "HK-SB", server: "7.7.7.7", server_port: 443, password: "pw" },
+        { type: "wireguard", tag: "WG", server: "9.9.9.9", server_port: 51820 },
+        { type: "direct", tag: "direct" },
+      ],
+    });
+    stubFetchWith({ "https://sb2.example.com/sub": () => new Response(singbox, { status: 200 }) });
+    const w = new Warnings();
+    const out = await buildProfile([{ kind: "url", value: "https://sb2.example.com/sub" }], w);
+    expect(out).toHaveLength(1);
+    expect(w.list.filter((x) => x.code === "unsupported-node")).toHaveLength(1);
+  });
+
   it("parses a singbox-json URL source", async () => {
     const singbox = JSON.stringify({
       outbounds: [

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import "../../src/codecs"; // ensure registrations loaded
 import type { Proxy } from "../../src/model/proxy";
 import { HttpError } from "../../src/lib/errors";
+import { Warnings } from "../../src/lib/warn";
 import { parseSingboxJson, emitSingboxJson } from "../../src/formats/singbox-json";
 
 const TWO_OUTBOUND_SINGBOX_JSON = JSON.stringify({
@@ -96,6 +97,33 @@ describe("parseSingboxJson", () => {
     });
     const out = parseSingboxJson(body);
     expect(out.map((p) => p.name)).toEqual(["HK-SS", "VM"]);
+  });
+
+  it("records unsupported-node warnings for unsupported/unknown outbound types but not for server-only types", () => {
+    const body = JSON.stringify({
+      outbounds: [
+        { type: "shadowsocks", tag: "HK-SS", server: "1.2.3.4", server_port: 8388, method: "aes-256-gcm", password: "pw" },
+        { type: "wireguard", tag: "WG", server: "9.9.9.9", server_port: 51820 },
+        { type: "shadowsocks", tag: "BROKEN" },
+        { type: "selector", tag: "proxy", outbounds: ["HK-SS"] },
+        { type: "direct", tag: "direct" },
+        { type: "block", tag: "block" },
+        { type: "dns", tag: "dns-out" },
+        { type: "urltest", tag: "auto", outbounds: ["HK-SS"] },
+      ],
+    });
+    const w = new Warnings();
+    const out = parseSingboxJson(body, w);
+    expect(out.map((p) => p.name)).toEqual(["HK-SS"]);
+    // wireguard (unsupported) + broken shadowsocks (codec null) → 2; server-only types silent.
+    expect(w.list.filter((x) => x.code === "unsupported-node")).toHaveLength(2);
+    expect(w.headerValue()).toBe("unsupported-node=2");
+  });
+
+  it("does not record warnings for a fully supported singbox json (server-only types silent)", () => {
+    const w = new Warnings();
+    parseSingboxJson(TWO_OUTBOUND_SINGBOX_JSON, w);
+    expect(w.count()).toBe(0);
   });
 
   it("returns [] without throwing on garbage, non-object roots, and missing outbounds", () => {

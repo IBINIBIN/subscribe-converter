@@ -97,4 +97,136 @@ describe("safeFetch", () => {
     const init = fetchMock.mock.calls[0]?.[1];
     expect(init?.signal).toBeInstanceOf(AbortSignal);
   });
+
+  it("re-validates each redirect hop and throws SourceError when redirected to a loopback host", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(null, { status: 302, headers: { Location: "https://127.0.0.1/x" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(safeFetch("https://example.com/sub")).rejects.toBeInstanceOf(SourceError);
+    // Only the public URL was fetched; the internal target was never requested.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual(["https://example.com/sub"]);
+  });
+
+  it("blocks a redirect to the cloud metadata IP (169.254.169.254)", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(null, { status: 302, headers: { Location: "https://169.254.169.254/latest/meta-data/" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(safeFetch("https://example.com/sub")).rejects.toBeInstanceOf(SourceError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not follow a redirect to a non-https scheme", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(null, { status: 301, headers: { Location: "http://example.com/sub" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(safeFetch("https://example.com/sub")).rejects.toBeInstanceOf(SourceError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks a redirect to the cloud metadata IP (169.254.169.254)", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(null, { status: 302, headers: { Location: "https://169.254.169.254/latest/meta-data/" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(safeFetch("https://example.com/sub")).rejects.toBeInstanceOf(SourceError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not follow a redirect to a non-https scheme", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(null, { status: 301, headers: { Location: "http://example.com/sub" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(safeFetch("https://example.com/sub")).rejects.toBeInstanceOf(SourceError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows a redirect to a public https URL and returns the final body", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "https://example.com/sub") {
+        return new Response(null, { status: 302, headers: { Location: "https://cdn.example.com/final" } });
+      }
+      if (url === "https://cdn.example.com/final") {
+        return new Response("trojan://pw@1.2.3.4:443#T", { status: 200 });
+      }
+      return new Response("unexpected", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await safeFetch("https://example.com/sub");
+    expect(await res.text()).toBe("trojan://pw@1.2.3.4:443#T");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://example.com/sub");
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://cdn.example.com/final");
+  });
+
+  it("resolves a relative Location against the current URL before re-validating", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "https://example.com/sub") {
+        return new Response(null, { status: 302, headers: { Location: "/new-path" } });
+      }
+      if (url === "https://example.com/new-path") {
+        return new Response("ok", { status: 200 });
+      }
+      return new Response("unexpected", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await safeFetch("https://example.com/sub");
+    expect(await res.text()).toBe("ok");
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://example.com/new-path");
+  });
+
+  it("throws SourceError after too many redirects", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(null, { status: 302, headers: { Location: "https://example.com/loop" } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(safeFetch("https://example.com/start")).rejects.toBeInstanceOf(SourceError);
+    // Initial fetch + at most MAX_REDIRECTS follows.
+    expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(7);
+  });
+
+  it("uses manual redirect mode so fetch never follows redirects on its own", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response("ok", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await safeFetch("https://example.com/sub");
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(init?.redirect).toBe("manual");
+  });
+
+  it("throws SourceError on a 3xx response that has no Location header", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(null, { status: 302 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(safeFetch("https://example.com/sub")).rejects.toBeInstanceOf(SourceError);
+  });
+
+  it("throws SourceError on a non-2xx response after a valid redirect", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "https://example.com/sub") {
+        return new Response(null, { status: 302, headers: { Location: "https://example.com/missing" } });
+      }
+      return new Response("nope", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(safeFetch("https://example.com/sub")).rejects.toBeInstanceOf(SourceError);
+  });
 });

@@ -1,5 +1,6 @@
 import type { Proxy, ProtocolId } from "../model/proxy";
 import { getCodec } from "../codecs";
+import type { Warnings } from "../lib/warn";
 import { getSingboxSkeleton } from "./skeleton";
 
 /** sing-box outbound `type` → internal protocol id. Only the v1 protocols are mapped. */
@@ -22,11 +23,12 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 /**
  * Parse a sing-box JSON config body into domain proxies.
- * Reads the top-level `outbounds` array, skips server-only types, and dispatches
- * each remaining entry to the codec matching its sing-box `type`.
- * Unknown/invalid entries are skipped. Never throws.
+ * Reads the top-level `outbounds` array, skips server-only types silently, and
+ * dispatches each remaining entry to the codec matching its sing-box `type`.
+ * Unsupported/invalid entries are skipped and, when a `warnings` sink is supplied,
+ * recorded as `unsupported-node`. Never throws.
  */
-export function parseSingboxJson(body: string): Proxy[] {
+export function parseSingboxJson(body: string, warnings?: Warnings): Proxy[] {
   if (typeof body !== "string") return [];
 
   let doc: unknown;
@@ -46,9 +48,13 @@ export function parseSingboxJson(body: string): Proxy[] {
     const type = typeof obj.type === "string" ? obj.type.toLowerCase() : "";
     if (SERVER_ONLY_TYPES.has(type)) continue;
     const protocol = SINGBOX_TYPE_TO_PROTOCOL[type];
-    if (!protocol) continue;
+    if (!protocol) {
+      warnings?.add("unsupported-node", `skipped ${type || "unknown"} entry`);
+      continue;
+    }
     const proxy = getCodec(protocol)?.parseSingbox(obj) ?? null;
     if (proxy) out.push(proxy);
+    else warnings?.add("unsupported-node", `skipped ${type} entry (invalid fields)`);
   }
   return out;
 }

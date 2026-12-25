@@ -1,6 +1,7 @@
 import yaml from "js-yaml";
 import type { Proxy, ProtocolId } from "../model/proxy";
 import { getCodec } from "../codecs";
+import type { Warnings } from "../lib/warn";
 import { getClashSkeleton } from "./skeleton";
 
 /** Clash `type` → internal protocol id. Only the v1 protocols are mapped. */
@@ -21,9 +22,10 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 /**
  * Parse a Clash/Mihomo YAML config body into domain proxies.
  * Reads the top-level `proxies` array and dispatches each entry to the codec
- * matching its clash `type`. Unknown/invalid entries are skipped. Never throws.
+ * matching its clash `type`. Unsupported/invalid entries are skipped and, when a
+ * `warnings` sink is supplied, recorded as `unsupported-node`. Never throws.
  */
-export function parseClashYaml(body: string): Proxy[] {
+export function parseClashYaml(body: string, warnings?: Warnings): Proxy[] {
   if (typeof body !== "string") return [];
 
   let doc: unknown;
@@ -43,9 +45,13 @@ export function parseClashYaml(body: string): Proxy[] {
     if (!obj) continue;
     const type = typeof obj.type === "string" ? obj.type.toLowerCase() : "";
     const protocol = CLASH_TYPE_TO_PROTOCOL[type];
-    if (!protocol) continue;
+    if (!protocol) {
+      warnings?.add("unsupported-node", `skipped ${type || "unknown"} entry`);
+      continue;
+    }
     const proxy = getCodec(protocol)?.parseClash(obj) ?? null;
     if (proxy) out.push(proxy);
+    else warnings?.add("unsupported-node", `skipped ${type} entry (invalid fields)`);
   }
   return out;
 }

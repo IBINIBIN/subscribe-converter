@@ -50,12 +50,12 @@ export function dedupeProxies(proxies: Proxy[], warnings: Warnings): Proxy[] {
   return out;
 }
 
-function parseUrlBody(body: string): Proxy[] {
+function parseUrlBody(body: string, warnings: Warnings): Proxy[] {
   switch (sniffFormat(body)) {
     case "singbox-json":
-      return parseSingboxJson(body);
+      return parseSingboxJson(body, warnings);
     case "clash-yaml":
-      return parseClashYaml(body);
+      return parseClashYaml(body, warnings);
     case "base64-list":
       return parseBase64List(body);
     case "link-list":
@@ -79,7 +79,7 @@ export async function buildProfile(sources: SourceInput[], warnings: Warnings): 
         all.push(p);
       } else {
         const res = await safeFetch(source.value);
-        all.push(...parseUrlBody(await res.text()));
+        all.push(...parseUrlBody(await res.text(), warnings));
       }
     } catch (e) {
       failures++;
