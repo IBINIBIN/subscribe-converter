@@ -19,3 +19,6 @@ export function allCodecs(): Codec[] {
 
 import { ssCodec } from "./ss";
 registerCodec(ssCodec);
+
+import { vmessCodec } from "./vmess";
+registerCodec(vmessCodec);
