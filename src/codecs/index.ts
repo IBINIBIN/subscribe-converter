@@ -16,3 +16,6 @@ export function getCodec(p: ProtocolId): Codec | undefined {
 export function allCodecs(): Codec[] {
   return [...registry.values()];
 }
+
+import { ssCodec } from "./ss";
+registerCodec(ssCodec);
