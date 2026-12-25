@@ -22,3 +22,6 @@ registerCodec(ssCodec);
 
 import { vmessCodec } from "./vmess";
 registerCodec(vmessCodec);
+
+import { vlessCodec } from "./vless";
+registerCodec(vlessCodec);
