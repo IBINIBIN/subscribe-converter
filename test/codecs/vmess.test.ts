@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { vmessCodec } from "../../src/codecs/vmess";
 
 const vmessJson = { v: "2", ps: "US", add: "9.9.9.9", port: "443", id: "uuid-1", aid: "0", scy: "auto", net: "ws", type: "none", host: "h.com", path: "/ws", tls: "tls", sni: "h.com" };
-const vmessLink = "vmess://" + Buffer.from(JSON.stringify(vmessJson)).toString("base64");
+const vmessLink = "vmess://" + btoa(JSON.stringify(vmessJson));
 
 describe("vmess codec", () => {
   it("parses share link", () => {
